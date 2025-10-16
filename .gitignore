@@ -1,0 +1,495 @@
+<!-- Mentés: neoos-web-extended.html -->
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>neoOS Web — Extended (Linux-like)</title>
+<style>
+  :root{--bg:#071021;--panel:#0f1724;--accent:#56c2ff;--text:#dfeeff}
+  html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071021,#0b1221);color:var(--text)}
+  #desktop{height:100%;padding:18px;box-sizing:border-box}
+  .icons{display:flex;gap:14px;flex-wrap:wrap}
+  .icon{width:88px;text-align:center;cursor:pointer;user-select:none}
+  .icon .emoji{font-size:30px;display:block}
+  .taskbar{position:fixed;left:0;right:0;bottom:0;height:48px;background:#08111f;display:flex;align-items:center;padding:6px 12px;gap:10px}
+  .start{background:var(--panel);padding:6px 10px;border-radius:6px;cursor:pointer}
+  #tasks{display:flex;gap:8px;flex:1;align-items:center;overflow:auto}
+  .task{background:#0f1a2a;padding:6px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
+  #clock{min-width:90px;text-align:right;color:#9fbad6}
+  #searchbar{width:320px;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:#071427;color:var(--text)}
+  .window{position:absolute;background:#0b1828;border:1px solid rgba(255,255,255,0.03);box-shadow:0 10px 30px rgba(0,0,0,0.5);border-radius:8px;overflow:hidden}
+  .titlebar{background:#0e2638;padding:8px;display:flex;justify-content:space-between;align-items:center;cursor:move}
+  .titlebar .controls button{background:transparent;border:none;color:var(--text);cursor:pointer;padding:4px 8px}
+  .content{padding:10px;height:calc(100% - 44px);overflow:auto}
+  .terminal{background:#001219;color:#8affc1;padding:8px;border-radius:6px;font-family:monospace;height:260px;overflow:auto}
+  .file-list{display:flex;flex-direction:column;gap:6px}
+  .file-item{background:#092033;padding:8px;border-radius:6px;display:flex;justify-content:space-between;align-items:center}
+  .appstore-list{display:flex;flex-direction:column;gap:8px}
+  button.primary{background:var(--accent);border:none;padding:6px 10px;border-radius:6px;color:#012;cursor:pointer}
+  input[type=file]{display:none}
+  .progress{height:10px;background:#062438;border-radius:6px;overflow:hidden}
+  .progress > div{height:100%;width:0;background:linear-gradient(90deg,#56c2ff,#2ad1ff)}
+  .small{font-size:13px;color:#9fbad6}
+  a.link{color:var(--accent);cursor:pointer}
+  .notice{background:#072033;padding:8px;border-radius:6px;margin-bottom:8px;color:#bfe7ff}
+</style>
+</head>
+<body>
+  <div id="desktop">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <div><strong>neoOS Web — Extended</strong> — mini Linux-like</div>
+      <div class="small">Installed: <span id="storage-status">--</span></div>
+    </div>
+
+    <div class="icons" id="desktop-icons">
+      <div class="icon" data-app="terminal"><span class="emoji">💻</span>Terminal</div>
+      <div class="icon" data-app="files"><span class="emoji">📁</span>Files</div>
+      <div class="icon" data-app="notes"><span class="emoji">📝</span>Notes</div>
+      <div class="icon" data-app="browser"><span class="emoji">🌐</span>Browser</div>
+      <div class="icon" data-app="store"><span class="emoji">📦</span>App Store</div>
+      <div class="icon" data-app="music"><span class="emoji">🎵</span>Music</div>
+    </div>
+  </div>
+
+  <div class="taskbar">
+    <div class="start">neoOS</div>
+    <input id="searchbar" placeholder="Keresés (Enter: új fülben megnyitás)" />
+    <div id="tasks"></div>
+    <div id="clock"></div>
+  </div>
+
+  <template id="window-template">
+    <div class="window" style="width:640px;height:360px;">
+      <div class="titlebar"><div class="title">Title</div><div class="controls"><button class="min">—</button><button class="close">✕</button></div></div>
+      <div class="content"></div>
+    </div>
+  </template>
+
+<script>
+/* neoOS Web Extended - Now with external web-app installer + search-bar
+   - You can "install" web-apps from external URLs (if CORS allows).
+   - If CORS stops the fetch, you'll get a direct download link to save the file.
+   - Installed web-apps run in sandboxed iframes (blob URLs) to avoid eval().
+*/
+
+const icons = document.querySelectorAll('.icon');
+const tasksEl = document.getElementById('tasks');
+const clockEl = document.getElementById('clock');
+const storageStatus = document.getElementById('storage-status');
+const template = document.getElementById('window-template');
+const searchbar = document.getElementById('searchbar');
+
+function updateClock(){ clockEl.textContent = new Date().toLocaleTimeString(); }
+setInterval(updateClock,1000); updateClock();
+
+let z = 1000;
+function newWindow(title,w=640,h=360,left=120,top=80){
+  const node = template.content.firstElementChild.cloneNode(true);
+  node.style.left = left + 'px'; node.style.top = top + 'px';
+  node.style.zIndex = ++z;
+  node.querySelector('.title').textContent = title;
+  const closeBtn = node.querySelector('.close');
+  const minBtn = node.querySelector('.min');
+  closeBtn.onclick = ()=> { node.remove(); task.remove(); saveState(); };
+  minBtn.onclick = ()=> node.style.display = 'none';
+  makeDraggable(node);
+  document.body.appendChild(node);
+  const task = document.createElement('div'); task.className='task'; task.textContent = title;
+  task.onclick = ()=> { node.style.display='block'; node.style.zIndex = ++z; };
+  tasksEl.appendChild(task);
+  saveState();
+  return node.querySelector('.content');
+}
+
+/* draggable */
+function makeDraggable(win){
+  const bar = win.querySelector('.titlebar');
+  let down=false, sx, sy, lx, ly;
+  bar.addEventListener('mousedown', (e)=>{ down=true; sx=e.clientX; sy=e.clientY; lx=parseInt(win.style.left)||0; ly=parseInt(win.style.top)||0; win.style.zIndex=++z;});
+  window.addEventListener('mouseup', ()=> down=false);
+  window.addEventListener('mousemove', (e)=>{ if(!down) return; win.style.left = (lx + e.clientX - sx)+'px'; win.style.top = (ly + e.clientY - sy)+'px';});
+}
+
+/* catalog + installed */
+const CATALOG = [
+  { id:'notes', name:'Notes', desc:'Egyszerű jegyzet app (beépített)', size: 12 },
+  { id:'snake', name:'Snake', desc:'Retro játék (JS - beépített)', size: 64 }
+];
+function getInstalled(){ try{ return JSON.parse(localStorage.getItem('neoos_installed')||'[]') } catch(e){ return [] } }
+function setInstalled(a){ localStorage.setItem('neoos_installed', JSON.stringify(a)); updateStorageStatus(); }
+function isInstalled(id){ return getInstalled().includes(id) }
+
+/* new: install web-app from URL
+   - tries to fetch the URL. If succeeds, wraps content into a blob HTML with sandboxed iframe and saves the blob as a stored app.
+   - stored apps are simple objects in localStorage: {id,name,blobUrl,origin} ; blobs themselves are kept in browser memory for running.
+   - if fetch fails due to CORS, returns a download link for the user to manually save the file.
+*/
+async function installFromURL(url, id, name, progressCb){
+  progressCb && progressCb(5,'Kezdet');
+  try{
+    const res = await fetch(url, {mode:'cors'}); // may fail with CORS
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    progressCb && progressCb(50,'Letöltve, csomagolás...');
+    // create a small HTML wrapper that loads the fetched code inside a sandboxed iframe using srcdoc
+    const wrapper = `
+      <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>
+      <div id="app"></div>
+      <script>
+        try{
+          const userCode = \`${escapeBackticks(text)}\`;
+          // insert the fetched HTML/JS directly into body (best-effort)
+          document.open(); document.write(userCode); document.close();
+        }catch(e){
+          document.body.innerHTML = '<pre style="color:red">Hiba a betöltésnél: '+e.toString()+'</pre>';
+        }
+      </script>
+      </body></html>
+    `;
+    const blob = new Blob([wrapper], {type:'text/html'});
+    const blobUrl = URL.createObjectURL(blob);
+    // persist metadata - we cannot persist the blob across sessions easily without IndexedDB file store, so store metadata and original URL
+    const meta = { id, name, url, addedAt: Date.now() };
+    const installed = getInstalled();
+    if(!installed.includes(id)) installed.push(id);
+    setInstalled(installed);
+    localStorage.setItem('neoos_app_meta_' + id, JSON.stringify(meta));
+    // store the blob in memory map for this session
+    sessionBlobs[id] = blobUrl;
+    progressCb && progressCb(100,'Telepítve (ideiglenes blob).');
+    return { ok:true, blobUrl };
+  }catch(err){
+    console.warn('installFromURL failed', err);
+    progressCb && progressCb(0,'Hiba: ' + err.message);
+    // if CORS blocked, provide the raw URL so user can download manually
+    return { ok:false, error: err.message, downloadUrl: url };
+  }
+}
+
+/* utility: escape backticks and backslashes for embedding */
+function escapeBackticks(s){ return s.replace(/\\/g,'\\\\').replace(/`/g,'\\`').replace(/\$/g,'\\$'); }
+
+/* session blob store (not persistent across browser restarts) */
+const sessionBlobs = {};
+
+icons.forEach(ic=>ic.addEventListener('dblclick', ()=> openApp(ic.dataset.app)));
+function openApp(id){
+  if(id==='store') openStore();
+  else if(id==='terminal') openTerminal();
+  else if(id==='files') openFiles();
+  else if(id==='notes') openNotes();
+  else if(id==='browser') openBrowser();
+  else if(id==='music') openMusic();
+  else alert('Ismeretlen app: '+id);
+}
+
+/* App implementations (as before, plus new installer UI and open-installed-webapp) */
+
+function openTerminal(){
+  const content = newWindow('Terminal',640,360);
+  content.innerHTML = `<div class="terminal" id="term"></div><div style="margin-top:8px"><input id="term-input" style="width:70%" placeholder="Parancs (help)"><button id="run" class="primary">Run</button></div>`;
+  const output = content.querySelector('#term');
+  const input = content.querySelector('#term-input');
+  function write(s){ output.textContent += s + '\\n'; output.scrollTop = output.scrollHeight; }
+  write('neoOS shell v2.0');
+  write('Parancsok: help, ls, installed, open <id>, install-url <url> <id> <name>');
+  content.querySelector('#run').onclick = run;
+  input.onkeydown = (e)=>{ if(e.key==='Enter') run(); };
+  async function run(){
+    const cmd = input.value.trim();
+    if(!cmd) return;
+    write('> ' + cmd);
+    const parts = cmd.split(' ');
+    if(parts[0]==='help'){
+      write('help, ls, installed, open <id>, install-url <url> <id> <name>, clear');
+    } else if(parts[0]==='ls'){
+      write('home/  usr/  etc/  docs/');
+    } else if(parts[0]==='installed'){
+      write('Telepítve: ' + getInstalled().join(', '));
+    } else if(parts[0]==='open'){
+      const id = parts[1]; if(!id) return write('open <id>');
+      openInstalledApp(id);
+    } else if(parts[0]==='install-url'){
+      const url = parts[1]; const id = parts[2]; const name = parts.slice(3).join(' ') || id;
+      if(!url||!id){ write('Használat: install-url <url> <id> <name>'); return; }
+      write('Telepítés: ' + url);
+      await installFromURL(url,id,name,(p,msg)=> write(msg+' '+p+'%'));
+    } else if(parts[0]==='clear'){
+      output.textContent = '';
+    } else {
+      write('Ismeretlen parancs: ' + parts[0]);
+    }
+    input.value='';
+  }
+}
+
+function openFiles(){
+  const content = newWindow('Files',700,420);
+  content.innerHTML = `<div style="display:flex;gap:10px"><div style="flex:1"><h3>Fájlok</h3><div id="file-list" class="file-list"></div></div>
+    <div style="width:260px"><h3>Műveletek</h3>
+    <label class="small">Feltöltés fájlból</label><br><input id="file-input" type="file" /><br><br>
+    <button id="download-all" class="primary">Letöltés export (összes)</button><p class="small">Megjegyzés: export demo - nem ZIP.</p>
+    </div></div>`;
+  const fileList = content.querySelector('#file-list');
+  const fileInput = content.querySelector('#file-input');
+  fileInput.onchange = async (e)=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    await saveFile(f.name, await f.arrayBuffer());
+    renderFiles();
+  };
+  content.querySelector('#download-all').onclick = downloadAllFiles;
+  renderFiles();
+
+  async function renderFiles(){
+    const files = await listFiles();
+    fileList.innerHTML = '';
+    for(const f of files){
+      const el = document.createElement('div'); el.className='file-item';
+      el.innerHTML = `<div><strong>${f.name}</strong><div class="small">méret: ${f.size} B</div></div><div><button class="dl">Letöltés</button> <button class="rm">Törlés</button></div>`;
+      el.querySelector('.dl').onclick = async ()=> {
+        const data = await getFile(f.name);
+        const blob = new Blob([data]);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = f.name; a.click(); URL.revokeObjectURL(url);
+      };
+      el.querySelector('.rm').onclick = async ()=> { await deleteFile(f.name); renderFiles(); };
+      fileList.appendChild(el);
+    }
+  }
+}
+
+/* IndexedDB wrapper (same as before) */
+const DBNAME='neoos_files_v2', STORE='files';
+function idbOpen(){ return new Promise((res,rej)=>{
+  const r = indexedDB.open(DBNAME,1);
+  r.onupgradeneeded = ()=> r.result.createObjectStore(STORE,{keyPath:'name'});
+  r.onsuccess = ()=> res(r.result);
+  r.onerror = ()=> rej(r.error);
+});}
+async function saveFile(name,arrayBuffer){
+  const db = await idbOpen();
+  return new Promise((res,rej)=>{
+    const tx = db.transaction(STORE,'readwrite');
+    tx.objectStore(STORE).put({name, data:arrayBuffer, size: arrayBuffer.byteLength});
+    tx.oncomplete = ()=>{ db.close(); res(); };
+    tx.onerror = ()=> rej(tx.error);
+  });
+}
+async function listFiles(){
+  const db = await idbOpen();
+  return new Promise((res,rej)=>{
+    const tx = db.transaction(STORE,'readonly');
+    const req = tx.objectStore(STORE).getAll();
+    req.onsuccess = ()=>{ res(req.result.map(r=>({name:r.name,size:r.size}))); db.close(); };
+    req.onerror = ()=> rej(req.error);
+  });
+}
+async function getFile(name){
+  const db = await idbOpen();
+  return new Promise((res,rej)=>{
+    const tx = db.transaction(STORE,'readonly');
+    const req = tx.objectStore(STORE).get(name);
+    req.onsuccess = ()=>{ res(req.result.data); db.close(); };
+    req.onerror = ()=> rej(tx.error);
+  });
+}
+async function deleteFile(name){
+  const db = await idbOpen();
+  return new Promise((res,rej)=>{
+    const tx = db.transaction(STORE,'readwrite');
+    tx.objectStore(STORE).delete(name);
+    tx.oncomplete = ()=>{ db.close(); res(); }
+    tx.onerror = ()=> rej(tx.error);
+  });
+}
+async function downloadAllFiles(){
+  const files = await listFiles();
+  if(files.length===0) return alert('Nincsenek fájlok.');
+  let parts = [];
+  for(const f of files){
+    const data = await getFile(f.name);
+    parts.push(new Blob([`--- ${f.name} ---\n`]));
+    parts.push(new Blob([data]));
+    parts.push(new Blob(["\n\n"]));
+  }
+  const blob = new Blob(parts, {type:'application/octet-stream'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download='neoos-files-export.bin'; a.click(); URL.revokeObjectURL(url);
+}
+
+/* Notes app */
+function openNotes(){
+  const content = newWindow('Notes',540,420);
+  const saved = localStorage.getItem('neoos_notes')||'';
+  content.innerHTML = `<textarea id="notes-area" style="width:100%;height:calc(100% - 40px);background:#071428;color:var(--text);padding:8px;border-radius:6px;border:none"></textarea>
+  <div style="margin-top:8px"><button id="save-notes" class="primary">Mentés</button></div>`;
+  content.querySelector('#notes-area').value = saved;
+  content.querySelector('#save-notes').onclick = ()=>{ localStorage.setItem('neoos_notes', content.querySelector('#notes-area').value); alert('Mentve.'); };
+}
+
+/* Browser app - opens web pages in iframe (same origin or sites that allow framing) OR open in new real tab */
+function openBrowser(initial){
+  const content = newWindow('Browser',900,600);
+  content.innerHTML = `<div style="margin-bottom:8px;display:flex;gap:8px">
+    <input id="navurl" style="flex:1" placeholder="url pl: example.com vagy https://example.com">
+    <button id="gobtn" class="primary">Megnyit (iframe)</button>
+    <button id="newtab" class="primary">Megnyit új fülben</button>
+    </div><iframe id="webframe" src="about:blank" style="width:100%;height:calc(100% - 48px);border:1px solid rgba(255,255,255,0.03);border-radius:6px"></iframe>`;
+  const nav = content.querySelector('#navurl');
+  nav.value = initial || '';
+  content.querySelector('#gobtn').onclick = ()=> {
+    const url = (nav.value || '').trim();
+    if(!url) return;
+    try{
+      const u = new URL(url.startsWith('http')?url:'https://'+url);
+      content.querySelector('#webframe').src = u.href;
+    }catch(e){ alert('Érvénytelen URL'); }
+  };
+  content.querySelector('#newtab').onclick = ()=> {
+    const url = (nav.value || '').trim();
+    if(!url) return window.open(url.startsWith('http')?url:'https://'+url, '_blank');
+  };
+  content.querySelector('#webframe').src = 'https://duckduckgo.com';
+}
+
+/* Music */
+function openMusic(){
+  const content = newWindow('Music',520,320);
+  content.innerHTML = `<div class="music-player"><p class="small">Beépített példa zeneszám</p><audio controls style="width:100%" src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"></audio></div>`;
+}
+
+/* App Store + external installer UI */
+function openStore(){
+  const content = newWindow('App Store',720,620);
+  content.innerHTML = `<div class="notice">Megjegyzés: külső URL-ről telepített web-appok futtatása kockázatos lehet. Csak megbízható forrásból telepíts.</div>
+  <div style="display:flex;gap:12px">
+    <div style="flex:1">
+      <h3>Beépített katalógus</h3>
+      <div class="appstore-list" id="store-list"></div>
+    </div>
+    <div style="width:320px">
+      <h3>Telepítés külső URL-ről</h3>
+      <div><input id="ext-url" placeholder="https://example.com/app.html" style="width:100%;padding:6px;border-radius:6px;background:#071427;border:1px solid rgba(255,255,255,0.03)"></div>
+      <div style="margin-top:6px"><input id="ext-id" placeholder="app-id (pl: mygame)" style="width:100%;padding:6px;border-radius:6px;background:#071427;border:1px solid rgba(255,255,255,0.03)"></div>
+      <div style="margin-top:6px"><input id="ext-name" placeholder="Név (pl: My Game)" style="width:100%;padding:6px;border-radius:6px;background:#071427;border:1px solid rgba(255,255,255,0.03)"></div>
+      <div style="margin-top:8px;display:flex;gap:8px"><button id="install-url" class="primary">Telepít külső URL-ről</button><button id="download-url" class="primary">Letöltés link</button></div>
+      <div id="ext-result" style="margin-top:8px"></div>
+      <hr>
+      <h3>Telepített külső appok</h3>
+      <div id="installed-list" class="appstore-list"></div>
+    </div>
+  </div>`;
+  const list = content.querySelector('#store-list');
+  for(const item of CATALOG){
+    const el = document.createElement('div'); el.style.display='flex'; el.style.justifyContent='space-between'; el.style.alignItems='center';
+    el.innerHTML = `<div><strong>${item.name}</strong><div class="small">${item.desc} · id: ${item.id}</div></div>`;
+    const right = document.createElement('div');
+    const btn = document.createElement('button'); btn.textContent = isInstalled(item.id)?'Eltávolít':'Telepít'; btn.className='primary';
+    btn.onclick = ()=> {
+      if(!isInstalled(item.id)){ const inst=getInstalled(); inst.push(item.id); setInstalled(inst); btn.textContent='Eltávolít'; updateInstalledList(); }
+      else{ const arr=getInstalled().filter(x=>x!==item.id); setInstalled(arr); btn.textContent='Telepít'; updateInstalledList(); }
+    };
+    right.appendChild(btn); el.appendChild(right); list.appendChild(el);
+  }
+
+  // external installer handlers
+  content.querySelector('#install-url').onclick = async ()=>{
+    const url = content.querySelector('#ext-url').value.trim();
+    const id = content.querySelector('#ext-id').value.trim() || 'ext_' + Date.now();
+    const name = content.querySelector('#ext-name').value.trim() || id;
+    if(!url){ content.querySelector('#ext-result').textContent = 'Adj meg egy URL-t.'; return; }
+    content.querySelector('#ext-result').textContent = 'Telepítés megkísérlése...';
+    const res = await installFromURL(url,id,name, (p,msg)=> content.querySelector('#ext-result').textContent = msg + ' ' + p + '%');
+    if(!res.ok){
+      content.querySelector('#ext-result').innerHTML = `<div class="small">Nem sikerült automatikus telepítés (lehetséges CORS). <a class="link" href="${encodeURI(res.downloadUrl)}" target="_blank">Letöltés kézzel</a></div>`;
+    } else {
+      content.querySelector('#ext-result').innerHTML = `<div class="small">Telepítve: ${name} (ideiglenes blob). Megnyitható az \"Installed\" listából.</div>`;
+      updateInstalledList();
+    }
+  };
+
+  content.querySelector('#download-url').onclick = ()=>{
+    const url = content.querySelector('#ext-url').value.trim();
+    if(!url) return content.querySelector('#ext-result').textContent = 'Adj meg egy URL-t.';
+    content.querySelector('#ext-result').innerHTML = `<div class="small">Letöltés link: <a class="link" href="${encodeURI(url)}" target="_blank">Megnyitás / Mentés</a></div>`;
+  };
+
+  updateInstalledList();
+
+  function updateInstalledList(){
+    const box = content.querySelector('#installed-list');
+    box.innerHTML = '';
+    const installed = getInstalled();
+    for(const id of installed){
+      const metaRaw = localStorage.getItem('neoos_app_meta_' + id);
+      const meta = metaRaw ? JSON.parse(metaRaw) : { id, name:id, url:'-' };
+      const el = document.createElement('div'); el.style.display='flex'; el.style.justifyContent='space-between'; el.style.alignItems='center';
+      el.innerHTML = `<div><strong>${meta.name}</strong><div class="small">id:${meta.id} · ${meta.url}</div></div>`;
+      const right = document.createElement('div');
+      const open = document.createElement('button'); open.className='primary'; open.textContent='Megnyit';
+      open.onclick = ()=> openInstalledApp(id);
+      const uninstall = document.createElement('button'); uninstall.textContent='Eltávolít'; uninstall.onclick = ()=> { const arr=getInstalled().filter(x=>x!==id); setInstalled(arr); updateInstalledList(); };
+      right.appendChild(open); right.appendChild(uninstall);
+      el.appendChild(right); box.appendChild(el);
+    }
+  }
+}
+
+/* open installed app: if we have a session blobUrl, run it in sandboxed iframe; otherwise try to load original URL in new tab */
+function openInstalledApp(id){
+  const metaRaw = localStorage.getItem('neoos_app_meta_' + id);
+  const meta = metaRaw ? JSON.parse(metaRaw) : null;
+  const content = newWindow(meta ? meta.name || id : id, 800, 600);
+  const div = document.createElement('div');
+  div.innerHTML = `<div class="small">Betöltés...</div><div style="margin-top:8px" id="appholder"></div>`;
+  content.appendChild(div);
+  const holder = content.querySelector('#appholder');
+  // if blob in session
+  if(sessionBlobs[id]){
+    // create sandboxed iframe with src = blobUrl
+    const iframe = document.createElement('iframe');
+    iframe.src = sessionBlobs[id];
+    iframe.style.width = '100%'; iframe.style.height = '540px'; iframe.sandbox = 'allow-scripts allow-same-origin';
+    holder.innerHTML = ''; holder.appendChild(iframe);
+  } else if(meta && meta.url){
+    // try to load meta.url inside iframe (may be blocked by X-Frame-Options)
+    const iframe = document.createElement('iframe');
+    iframe.src = meta.url;
+    iframe.style.width = '100%'; iframe.style.height = '540px';
+    iframe.onload = ()=> console.log('iframe loaded');
+    iframe.onerror = ()=> {
+      holder.innerHTML = `<div class="small">Nem sikerült beágyazni az oldalt. Megnyitás új fülben: <a class="link" href="${meta.url}" target="_blank">${meta.url}</a></div>`;
+    };
+    holder.innerHTML = ''; holder.appendChild(iframe);
+  } else {
+    holder.innerHTML = `<div class="small">Nincs app-csomag ebben a sessionban. Telepítsd újra az URL-ről a Store-ból.</div>`;
+  }
+}
+
+/* storage status */
+function updateStorageStatus(){
+  const inst = getInstalled();
+  storageStatus.textContent = inst.length + ' app telepítve';
+}
+updateStorageStatus();
+
+/* search bar: Enter opens a new browser tab (real browser) with DuckDuckGo search */
+searchbar.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter'){
+    const q = searchbar.value.trim();
+    if(!q) return;
+    const url = 'https://duckduckgo.com/?q=' + encodeURIComponent(q);
+    window.open(url, '_blank');
+  }
+});
+
+/* persistence placeholder */
+function saveState(){ /* future: save window positions */ }
+
+/* helper console note */
+console.log('neoOS Web Extended: external web-app installer ready. Be careful with third-party JS.');
+</script>
+</body>
+</html>
